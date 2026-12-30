@@ -956,11 +956,11 @@ namespace PokeMaster.UI
                         p.claimedKeys.Add(claimKey);
                         AuthenticGameDataManager.NotifyPlayerStateChanged();
                         SelectCategory(_selectedIndex);
-                        _hud?.ShowToast("Activity reward claimed!");
+                        _hud?.ShowToastMsg("Activity reward claimed!");
                     }
                     else
                     {
-                        _hud?.ShowToast($"Claim failed: {msg}");
+                        _hud?.ShowToastMsg($"Claim failed: {msg}");
                     }
                 });
                 return;
@@ -1002,7 +1002,7 @@ namespace PokeMaster.UI
 
             AuthenticGameDataManager.NotifyPlayerStateChanged();
             SelectCategory(_selectedIndex);
-            _hud?.ShowToast("Activity reward claimed!");
+            _hud?.ShowToastMsg("Activity reward claimed!");
         }
 
         private Text CreateText(string name, Transform parent, int size, FontStyle style, TextAnchor align, Color color)

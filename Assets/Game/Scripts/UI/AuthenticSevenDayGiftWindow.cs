@@ -682,7 +682,7 @@ namespace PokeMaster.UI
             if (entry == null) return;
             if (entry.day > GetUnlockedLoginDay())
             {
-                _hud?.ShowToast($"Day {entry.day} reward unlocks on login day {entry.day}.");
+                _hud?.ShowToastMsg($"Day {entry.day} reward unlocks on login day {entry.day}.");
                 return;
             }
 
@@ -699,11 +699,11 @@ namespace PokeMaster.UI
                         p.claimedKeys.Add(claimKey);
                         AuthenticGameDataManager.NotifyPlayerStateChanged();
                         RebuildDayPedestals();
-                        _hud?.ShowToast($"Claimed Day {entry.day} Gift!");
+                        _hud?.ShowToastMsg($"Claimed Day {entry.day} Gift!");
                     }
                     else
                     {
-                        _hud?.ShowToast($"Could not claim Day {entry.day}: {msg}");
+                        _hud?.ShowToastMsg($"Could not claim Day {entry.day}: {msg}");
                     }
                 });
                 return;
@@ -740,7 +740,7 @@ namespace PokeMaster.UI
 
             AuthenticGameDataManager.NotifyPlayerStateChanged();
             RebuildDayPedestals();
-            _hud?.ShowToast($"Claimed Day {entry.day} Gift!");
+            _hud?.ShowToastMsg($"Claimed Day {entry.day} Gift!");
         }
 
         private Text CreateText(string name, Transform parent, int size, FontStyle style, TextAnchor align, Color color)
