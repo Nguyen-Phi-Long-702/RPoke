@@ -1,0 +1,207 @@
+name: CD - Build Android APK (Unity)
+
+on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bundle version (e.g. 0.2.0)"
+        required: false
+        default: ""
+      build_number:
+        description: "Android versionCode integer (defaults to github.run_number)"
+        required: false
+        default: ""
+      api_base_url:
+        description: "Override Game API Base URL (e.g. https://api.yourdomain.com/api)"
+        required: false
+        default: ""
+      ws_url:
+        description: "Override Game WebSocket URL (e.g. wss://api.yourdomain.com/ws)"
+        required: false
+        default: ""
+      build_app_bundle:
+        description: "Build AAB instead of APK (Google Play)"
+        required: false
+        type: boolean
+        default: false
+      custom_image:
+        description: "Optional custom GameCI Docker image (leave empty to auto-detect from ProjectVersion.txt)"
+        required: false
+        default: ""
+      upload_release:
+        description: "Publish a GitHub Release with the built APK/AAB"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-android:
+    name: Build Android ${{ inputs.build_app_bundle && 'AAB' || 'APK' }}
+    runs-on: ubuntu-latest
+    # On normal pushes to main, only auto-build after ENABLE_UNITY_CI=true is set in Repo Variables.
+    # Tags (v*) and manual workflow_dispatch always run.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      vars.ENABLE_UNITY_CI == 'true'
+    env:
+      GAME_API_BASE_URL: ${{ inputs.api_base_url || vars.GAME_API_BASE_URL || '' }}
+      GAME_WS_URL: ${{ inputs.ws_url || vars.GAME_WS_URL || '' }}
+    steps:
+      - name: Free disk space on runner (Unity + Android SDK needs ~30GB+)
+        uses: jlumbroso/free-disk-space@v3
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 2
+
+      - name: Check if Unity files changed (for main branch pushes)
+        id: changes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          if git rev-parse HEAD~1 >/dev/null 2>&1; then
+            if git diff --name-only HEAD~1 HEAD | grep -qE '^(Assets/|Packages/|ProjectSettings/|\.github/workflows/build-android-apk\.yml$)'; then
+              echo "should_build=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "No Unity client files changed; skipping APK build."
+            fi
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify Unity license secret is configured
+        if: steps.changes.outputs.should_build != 'false'
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        run: |
+          if [ -z "$UNITY_LICENSE" ] && { [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ] || [ -z "$UNITY_SERIAL" ]; }; then
+            echo "::error::Missing Unity license secrets! Configure UNITY_LICENSE (Personal) OR UNITY_EMAIL + UNITY_PASSWORD + UNITY_SERIAL (Pro/Plus). Run 'Unity - Request License Activation' workflow if needed."
+            exit 1
+          fi
+
+      - name: Inject runtime server_config.json (if API/WS URL configured)
+        if: steps.changes.outputs.should_build != 'false'
+        run: |
+          if [ -n "$GAME_API_BASE_URL" ] || [ -n "$GAME_WS_URL" ]; then
+            mkdir -p Assets/Resources
+            jq -n \
+              --arg api "$GAME_API_BASE_URL" \
+              --arg ws "$GAME_WS_URL" \
+              '{apiBaseUrl: $api, wsUrl: $ws}' > Assets/Resources/server_config.json
+            echo "Injected Assets/Resources/server_config.json"
+          else
+            echo "No GAME_API_BASE_URL / GAME_WS_URL provided; using serialized scene defaults."
+          fi
+
+      - name: Cache Unity Library
+        if: steps.changes.outputs.should_build != 'false'
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          restore-keys: |
+            Library-Android-
+
+      - name: Determine build version & output name
+        id: meta
+        if: steps.changes.outputs.should_build != 'false'
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD_NUM: ${{ inputs.build_number }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            VER="$INPUT_VERSION"
+          elif [ "$IS_TAG" = "true" ]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="0.1.${{ github.run_number }}"
+          fi
+          if [ -n "$INPUT_BUILD_NUM" ]; then
+            CODE="$INPUT_BUILD_NUM"
+          else
+            CODE="${{ github.run_number }}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "build_name=PokeMaster-v${VER}-${CODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Android APK / AAB with GameCI
+        if: steps.changes.outputs.should_build != 'false'
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        with:
+          targetPlatform: Android
+          customImage: ${{ inputs.custom_image }}
+          buildName: ${{ steps.meta.outputs.build_name }}
+          buildsPath: Builds
+          versioning: Custom
+          version: ${{ steps.meta.outputs.version }}
+          androidVersionCode: ${{ steps.meta.outputs.version_code }}
+          androidExportType: ${{ inputs.build_app_bundle && 'androidAppBundle' || 'androidPackage' }}
+          androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'user.keystore' || '' }}
+          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+
+      - name: Remove temporary server_config.json
+        if: always()
+        run: rm -f Assets/Resources/server_config.json
+
+      - name: List built artifacts
+        if: steps.changes.outputs.should_build != 'false'
+        run: ls -lh Builds/Android/
+
+      - name: Upload APK / AAB artifact
+        if: steps.changes.outputs.should_build != 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.build_name }}-Android
+          path: |
+            Builds/Android/*.apk
+            Builds/Android/*.aab
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.changes.outputs.should_build != 'false' && (startsWith(github.ref, 'refs/tags/v') || inputs.upload_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.meta.outputs.version) }}
+          name: PokeMaster v${{ steps.meta.outputs.version }} (Build ${{ steps.meta.outputs.version_code }})
+          generate_release_notes: true
+          files: |
+            Builds/Android/*.apk
+            Builds/Android/*.aab

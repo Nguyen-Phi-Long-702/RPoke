@@ -1,0 +1,176 @@
+name: CI - Server, Admin & C# Checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "admin/**"
+      - "Assets/Game/Scripts/**"
+      - "Assets/Resources/**"
+      - ".github/workflows/ci-server-admin.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "admin/**"
+      - "Assets/Game/Scripts/**"
+      - "Assets/Resources/**"
+      - ".github/workflows/ci-server-admin.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-ci:
+    name: Server Syntax & Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      MONGOMS_DISABLE_POSTINSTALL: "1"
+      MONGODB_URI: mongodb://127.0.0.1:27017/pokemon_ci
+      ADMIN_API_KEY: ci_test_admin_key
+      TEST_PORT: "5099"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install server dependencies
+        working-directory: server
+        run: npm ci
+
+      - name: Check JavaScript syntax
+        working-directory: server
+        run: npm run check
+
+      - name: Run API integration smoke tests (MongoDB 7)
+        working-directory: server
+        run: npm test
+
+  admin-ci:
+    name: Web Admin Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+
+      - name: Install admin dependencies
+        working-directory: admin
+        run: npm ci
+
+      - name: Build Web Admin (Vite)
+        working-directory: admin
+        run: npm run build
+
+      - name: Upload Web Admin dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-admin-dist
+          path: admin/dist
+          retention-days: 7
+
+  csharp-static-ci:
+    name: C# Static & JSON Catalog Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate JSON databases & C# static rules
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+
+            // 1. Validate required server JSON catalogs
+            const requiredJson = [
+              "Assets/Resources/Pokedex/pokedex_database.json",
+              "Assets/Resources/GameData/bag_database.json",
+              "Assets/Resources/GameData/stickers_database.json",
+              "Assets/Resources/GameData/menu_database.json",
+              "Assets/Resources/GameData/activities_database.json",
+              "Assets/Resources/GameData/seven_day_gift_database.json",
+              "Assets/Resources/GameData/story_quests_database.json",
+              "Assets/Resources/GameData/skills_pro_database.json",
+              "Assets/Resources/GameData/character_extra_database.json",
+            ];
+            for (const rel of requiredJson) {
+              JSON.parse(fs.readFileSync(rel, "utf8"));
+            }
+
+            // 2. Scan C# scripts for brace balance, Filled images without sprite, and unguarded exp loops
+            function walk(dir, out = []) {
+              for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, ent.name);
+                if (ent.isDirectory()) walk(p, out);
+                else if (ent.name.endsWith(".cs")) out.push(p);
+              }
+              return out;
+            }
+            const files = walk("Assets/Game/Scripts");
+            const issues = [];
+            for (const f of files) {
+              const txt = fs.readFileSync(f, "utf8");
+              const stripped = txt
+                .replace(/\/\*[\s\S]*?\*\//g, "")
+                .replace(/\/\/.*$/gm, "")
+                .replace(/@"(?:""|[^"])*"/g, "\"\"")
+                .replace(/"(?:\\.|[^"\\])*"/g, "\"\"")
+                .replace(/'\''(?:\\.|[^'\''\\])*'\''/g, "'\'''\''");
+              let depth = 0;
+              for (const ch of stripped) {
+                if (ch === "{") depth++;
+                else if (ch === "}") depth--;
+                if (depth < 0) { issues.push(`NEG_BRACE: ${f}`); break; }
+              }
+              if (depth !== 0) issues.push(`UNBALANCED_BRACE(${depth}): ${f}`);
+
+              const lines = txt.split(/\r?\n/);
+              for (let i = 0; i < lines.length; i++) {
+                if (/Image\.Type\.Filled/.test(lines[i])) {
+                  const ctx = lines.slice(Math.max(0, i - 10), Math.min(lines.length, i + 5)).join("\n");
+                  if (!/\.sprite\s*=/.test(ctx)) {
+                    issues.push(`FILLED_NO_SPRITE: ${f}:${i + 1}`);
+                  }
+                }
+                if (/while\s*\([^)]*\.exp\s*>=\s*[^)]*\.expMax\s*\)/.test(lines[i])) {
+                  issues.push(`UNGUARDED_EXP_LOOP: ${f}:${i + 1}`);
+                }
+              }
+            }
+            console.log(`Checked ${requiredJson.length} JSON catalogs and ${files.length} C# scripts.`);
+            if (issues.length > 0) {
+              console.error(issues.join("\n"));
+              process.exit(1);
+            }
+          '
