@@ -61,15 +61,11 @@ jobs:
       GAME_WS_URL: ${{ inputs.ws_url || vars.GAME_WS_URL || '' }}
     steps:
       - name: Free disk space on runner (Unity + Android SDK needs ~30GB+)
-        uses: jlumbroso/free-disk-space@v3
-        with:
-          tool-cache: false
-          android: false
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: false
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          df -h /
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -163,7 +159,7 @@ jobs:
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         with:
           targetPlatform: Android
-          customImage: ${{ inputs.custom_image }}
+          customImage: ${{ inputs.custom_image || 'unityci/editor:6000.6.10f1-android-4' }}
           buildName: ${{ steps.meta.outputs.build_name }}
           buildsPath: Builds
           versioning: Custom
