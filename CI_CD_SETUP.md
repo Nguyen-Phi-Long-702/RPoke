@@ -7,7 +7,6 @@
 | `.github/workflows/ci-server-admin.yml` | Kiểm tra cú pháp Server JS, chạy 12 bài integration smoke test trên **MongoDB 7** thật, build Web Admin (Vite), kiểm tra tĩnh toàn bộ C# + JSON | Mọi push / PR vào `main` |
 | `.github/workflows/cd-server-docker.yml` | Build Docker image (Server + Web Admin đã biên dịch + 9 JSON catalog) và đẩy lên `ghcr.io/<owner>/rpoke-server`; kích hoạt webhook deploy nếu có | Push vào `main` (thay đổi `server/`, `admin/`, `Dockerfile`) hoặc chạy tay |
 | `.github/workflows/build-android-apk.yml` | Tự động build file **Android `.apk`** (hoặc `.aab`) bằng **GameCI (`unity-builder@v4`)**, upload Artifact và tạo GitHub Release khi push tag `v*` | Tag `v*`, chạy tay (`workflow_dispatch`), hoặc push `main` khi bật biến `ENABLE_UNITY_CI=true` |
-| `.github/workflows/unity-license-activation.yml` | Tạo file `.alf` để kích hoạt license Unity Personal miễn phí cho CI | Chạy tay (`workflow_dispatch`) |
 | `Dockerfile` / `.dockerignore` / `docker-compose.yml` | Đóng gói Server + Web Admin + MongoDB chạy 1 lệnh `docker compose up -d --build` | Triển khai VPS / local |
 | `server/scripts/smoke-test.js` | Bộ 12 bài kiểm thử tích hợp API (`npm test` trong `server/`) | CI tự chạy hoặc chạy local |
 
@@ -19,12 +18,15 @@ Vào **GitHub Repo → Settings → Secrets and variables → Actions**.
 
 ### A. Bắt buộc để build APK tự động (`build-android-apk.yml`)
 
-**Cách 1 — Unity Personal (miễn phí):**
-1. Vào tab **Actions** → chạy workflow **`Unity - Request License Activation (.alf)`**.
-2. Tải artifact `Unity-Activation-File` (chứa file `.alf`).
-3. Đăng nhập [https://license.unity3d.com/manual](https://license.unity3d.com/manual), upload `.alf` để tải file `.ulf`.
-4. Tạo **Repository Secret**:
-   - `UNITY_LICENSE`: dán toàn bộ nội dung file `.ulf`.
+**Cách 1 — Unity Personal (miễn phí, theo hướng dẫn mới của GameCI):**
+> *Lưu ý: action cũ `game-ci/unity-request-activation-file@v2` đã bị GameCI ngừng hỗ trợ.*
+1. Mở **Unity Hub** trên máy tính, đăng nhập tài khoản Unity.
+2. Vào **Preferences → Licenses → Add → Get a free personal license** và hoàn tất kích hoạt.
+3. Mở file **`C:\ProgramData\Unity\Unity_lic.ulf`** (Windows) bằng Notepad *(trên macOS: `/Library/Application Support/Unity/Unity_lic.ulf`; Linux: `~/.local/share/unity3d/Unity/Unity_lic.ulf`)*.
+4. Copy toàn bộ nội dung file `.ulf` → vào **GitHub Repo → Settings → Secrets and variables → Actions → Secrets → New repository secret**:
+   - Name: **`UNITY_LICENSE`**
+   - Secret: dán toàn bộ nội dung file `.ulf`.
+   - *(Tuỳ chọn theo [game.ci/docs/github/activation](https://game.ci/docs/github/activation): thêm luôn `UNITY_EMAIL` và `UNITY_PASSWORD` nếu cần.)*
 
 **Cách 2 — Unity Pro / Plus:**
 - `UNITY_EMAIL`
